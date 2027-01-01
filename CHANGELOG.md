@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0
+
+- No API or runtime changes since 0.0.11.
+
 ## 0.0.11
 
 - Add `get_latest_api_key()` for PayWay's secret API key renewal endpoint
