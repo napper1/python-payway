@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Breaking:** every unsuccessful response without documented error details now raises
   `PaywayError`. Previously an unlisted status such as 408 or 504, or a 404/422 with no
