@@ -4,16 +4,14 @@ from typing import Any
 
 import requests
 
+from payway.base import BaseRequest
 from payway.constants import TRANSACTION_URL
 from payway.utils import json_list
 
 
-class TransactionRequest:
-    session = requests.Session()
-    session_no_headers = requests.Session()
-
+class TransactionRequest(BaseRequest):
     def _search(self, path: str, params: dict[str, Any]) -> requests.Response:
-        return self.session_no_headers.get(f"{TRANSACTION_URL}/{path}", params=params)
+        return self._get(f"{TRANSACTION_URL}/{path}", params)
 
     @json_list("search_transactions_by_customer")
     def search_transactions_by_customer(self, customer_number: int | str, page: int | None = None) -> requests.Response:

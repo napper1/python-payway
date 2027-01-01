@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import time
-from collections.abc import Callable
 from http import HTTPStatus
 from logging import getLogger
 from typing import Any
@@ -14,8 +11,7 @@ from payway.constants import (
     BANK_ACCOUNT_PAYMENT_CHOICE,
     CREDIT_CARD_PAYMENT_CHOICE,
     CUSTOMER_URL,
-    PAYWAY_ERROR_RESPONSE_CODES,
-    RETRYABLE_STATUS_CODES,
+    REQUEST_TIMEOUT,
     TOKEN_URL,
     TRANSACTION_URL,
     VALID_PAYMENT_METHOD_CHOICES,
@@ -109,7 +105,7 @@ class Client(CustomerRequest, TransactionRequest):
 
     def get_request(self, endpoint: str) -> requests.Response:
         return self._send_with_retries(
-            lambda: requests.get(url=endpoint, auth=(self.secret_api_key, ""), timeout=30),
+            lambda: requests.get(url=endpoint, auth=(self.secret_api_key, ""), timeout=REQUEST_TIMEOUT),
             can_retry=True,
         )
 
@@ -126,37 +122,9 @@ class Client(CustomerRequest, TransactionRequest):
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         return self._send_with_retries(
-            lambda: requests.post(url=endpoint, auth=auth, data=data, headers=headers, timeout=30),
+            lambda: requests.post(url=endpoint, auth=auth, data=data, headers=headers, timeout=REQUEST_TIMEOUT),
             can_retry=bool(idempotency_key),
         )
-
-    def _send_with_retries(self, send: Callable[[], requests.Response], can_retry: bool) -> requests.Response:  # noqa: FBT001
-        """
-        Resend on network errors and HTTP 429/503 per PayWay's retry guidance
-        https://www.payway.com.au/docs/rest.html#network-errors
-        Requests without an Idempotency-Key must pass can_retry=False: retrying
-        them could double-charge. Other statuses (including 500/502/504) are
-        returned as-is.
-        """
-        retries = self.max_retries if can_retry else 0
-        for attempt in range(retries):
-            try:
-                response = send()
-            except (requests.ConnectionError, requests.Timeout) as exc:
-                logger.warning("PayWay request failed (%s), retrying", exc)
-                time.sleep(self._retry_wait(attempt, None))
-                continue
-            if response.status_code not in RETRYABLE_STATUS_CODES:
-                return response
-            logger.warning("PayWay responded %s, retrying", response.status_code)
-            time.sleep(self._retry_wait(attempt, response))
-        return send()
-
-    def _retry_wait(self, attempt: int, response: requests.Response | None) -> float:
-        retry_after = response.headers.get("Retry-After") if response is not None else None
-        if retry_after and retry_after.isdigit():
-            return float(retry_after)
-        return self.retry_delay * (attempt + 1)
 
     def put_request(self, endpoint: str, data: dict[str, Any]) -> requests.Response:
         # No Idempotency-Key is sent on PUTs, so they are never retried
@@ -165,7 +133,7 @@ class Client(CustomerRequest, TransactionRequest):
             auth=(self.secret_api_key, ""),
             data=data,
             headers={"content-type": "application/x-www-form-urlencoded"},
-            timeout=30,
+            timeout=REQUEST_TIMEOUT,
         )
 
     def create_token(
@@ -279,30 +247,29 @@ class Client(CustomerRequest, TransactionRequest):
 
     def _validate_response(self, response: requests.Response) -> list[PaymentError] | None:
         """
-        Validates all responses from PayWay to catch documented PayWay errors.
+        Returns documented PayWay errors, and raises PaywayError for any other unsuccessful response.
         :param response: requests response object
         """
-        if response.status_code in PAYWAY_ERROR_RESPONSE_CODES:
-            http_error_msg = f"{response.status_code} Client Error: {response.reason} for url: {response.url}"
-            raise PaywayError(code=str(response.status_code), message=http_error_msg)
+        if HTTPStatus.OK <= response.status_code < HTTPStatus.MULTIPLE_CHOICES:
+            return None
 
-        if response.status_code in [HTTPStatus.NOT_FOUND, HTTPStatus.UNPROCESSABLE_ENTITY]:  # Documented PayWay errors in JSON
-            return PaymentError.from_dict(response.json())
+        try:
+            body = response.json()
+        except requests.JSONDecodeError:
+            body = {}
+        # A gateway may return valid JSON that is not a PayWay error object
+        body = body if isinstance(body, dict) else {}
 
-        if response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR:
-            try:
-                errors = response.json()
-            except json.JSONDecodeError as exc:
-                raise PaywayError(
-                    code=str(response.status_code),
-                    message="Internal server error",
-                ) from exc
-            # Documented PayWay server errors in JSON
-            payway_error = ServerError.from_dict(errors)
-            message = payway_error.to_message()
-            raise PaywayError(code=str(response.status_code), message=message)
+        # Documented PayWay errors in JSON
+        if response.status_code in (HTTPStatus.NOT_FOUND, HTTPStatus.UNPROCESSABLE_ENTITY) and (
+            errors := PaymentError.from_dict(body)
+        ):
+            return errors
 
-        return None
+        message = f"{response.status_code} Error: {response.reason} for url: {response.url}"
+        if response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR and body:
+            message = ServerError.from_dict(body).to_message()
+        raise PaywayError(code=str(response.status_code), message=message)
 
     def get_transaction(self, transaction_id: int) -> tuple[PayWayTransaction | None, list[PaymentError] | None]:
         """

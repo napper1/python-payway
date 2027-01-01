@@ -30,6 +30,7 @@ class TestTransactionRequest(unittest.TestCase):
         mock_get.assert_called_once_with(
             "https://api.payway.com.au/rest/v1/transactions/search-customer",
             params={"customerNumber": 1, "page": None},
+            timeout=30,
         )
         self.assertIsNotNone(response["data"])
 
@@ -41,6 +42,7 @@ class TestTransactionRequest(unittest.TestCase):
         mock_get.assert_called_once_with(
             "https://api.payway.com.au/rest/v1/transactions/search-customer",
             params={"customerNumber": 1, "page": 2},
+            timeout=30,
         )
 
     @patch("requests.Session.get")
@@ -51,6 +53,7 @@ class TestTransactionRequest(unittest.TestCase):
         mock_get.assert_called_once_with(
             "https://api.payway.com.au/rest/v1/transactions/search-receipt",
             params={"receiptNumber": "1234567", "page": None},
+            timeout=30,
         )
         self.assertIsNotNone(response["data"])
 
@@ -62,5 +65,6 @@ class TestTransactionRequest(unittest.TestCase):
         mock_get.assert_called_once_with(
             "https://api.payway.com.au/rest/v1/transactions/search-order",
             params={"orderNumber": "ORDER-1", "page": None},
+            timeout=30,
         )
         self.assertIsNotNone(response["data"])
