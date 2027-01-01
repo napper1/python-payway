@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import copy
-import json
 import unittest
 from unittest.mock import Mock, patch
 
+import pytest
 import requests
 
 from payway.client import Client
 from payway.exceptions import PaywayError
 from payway.model import (
     BankAccount,
+    PayWayApiKey,
     PayWayCard,
     PayWayCustomer,
     PayWayPayment,
@@ -347,6 +348,74 @@ class TestClient(unittest.TestCase):
 
         self.assertIn("401", str(context.exception))
 
+    @patch("requests.post")
+    def test_unlisted_error_status_raises(self, mock_post: Mock) -> None:
+        mock_post.return_value.status_code = 504
+        mock_post.return_value.json.return_value = {}
+
+        with pytest.raises(PaywayError, match="504"):
+            self.client.process_payment(self.payment)
+
+    @patch("requests.post")
+    def test_error_without_details_raises(self, mock_post: Mock) -> None:
+        mock_post.return_value.status_code = 422
+        mock_post.return_value.json.return_value = {"data": []}
+
+        with pytest.raises(PaywayError, match="422"):
+            self.client.process_payment(self.payment)
+
+    @patch("requests.post")
+    def test_non_json_gateway_error_raises_payway_error(self, mock_post: Mock) -> None:
+        mock_post.return_value.status_code = 502
+        mock_post.return_value.json.side_effect = requests.JSONDecodeError("invalid", "", 0)
+
+        with pytest.raises(PaywayError, match="502"):
+            self.client.process_payment(self.payment)
+
+    @patch("requests.get")
+    def test_non_json_not_found_raises_payway_error(self, mock_get: Mock) -> None:
+        mock_get.return_value.status_code = 404
+        mock_get.return_value.json.side_effect = requests.JSONDecodeError("invalid", "", 0)
+
+        with pytest.raises(PaywayError, match="404"):
+            self.client.get_transaction(1)
+
+    @patch("requests.post")
+    def test_non_object_json_error_raises_payway_error(self, mock_post: Mock) -> None:
+        mock_post.return_value.status_code = 422
+        mock_post.return_value.json.return_value = []
+
+        with pytest.raises(PaywayError, match="422"):
+            self.client.process_payment(self.payment)
+
+    @patch("requests.post")
+    def test_null_error_details_raises_payway_error(self, mock_post: Mock) -> None:
+        mock_post.return_value.status_code = 422
+        mock_post.return_value.json.return_value = {"data": None}
+
+        with pytest.raises(PaywayError, match="422"):
+            self.client.process_payment(self.payment)
+
+    @patch("requests.get")
+    def test_get_customer_keeps_the_raw_response(self, mock_get: Mock) -> None:
+        customer_json = load_json_file("tests/data/customer.json")
+        mock_get.return_value.status_code = 200
+        mock_get.return_value.json.return_value = customer_json
+
+        customer, _ = self.client.get_customer("1")
+
+        self.assertEqual(customer.raw, customer_json)
+
+    def test_repr_hides_secrets(self) -> None:
+        card = PayWayCard(card_number="4564710000000004", cvn="847")
+        bank_account = BankAccount(account_name="Test", bsb="000-000", account_number="12345678")
+        api_key = PayWayApiKey(key_name="T10000_SEC...1A4", key="T10000_SEC_RANDOM_1A4")
+
+        self.assertNotIn("4564710000000004", repr(card))
+        self.assertNotIn("847", repr(card))
+        self.assertNotIn("12345678", repr(bank_account))
+        self.assertNotIn("T10000_SEC_RANDOM_1A4", repr(api_key))
+
 
 class TestClientRetries(unittest.TestCase):
     def setUp(self) -> None:
@@ -368,7 +437,7 @@ class TestClientRetries(unittest.TestCase):
         )
         self.transaction_json = load_json_file("tests/data/transaction.json")
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_connection_error_then_success_resends_same_idempotency_key(self, mock_post, mock_sleep) -> None:
         success = Mock(status_code=200)
@@ -381,7 +450,7 @@ class TestClientRetries(unittest.TestCase):
         keys = [call.kwargs["headers"]["Idempotency-Key"] for call in mock_post.call_args_list]
         self.assertEqual(keys, ["key-123", "key-123"])
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_429_waits_then_succeeds(self, mock_post, mock_sleep) -> None:
         success = Mock(status_code=200)
@@ -393,7 +462,7 @@ class TestClientRetries(unittest.TestCase):
         self.assertEqual(mock_post.call_count, 2)
         mock_sleep.assert_called_once_with(0.1)
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_429_honours_retry_after_header(self, mock_post, mock_sleep) -> None:
         success = Mock(status_code=200)
@@ -403,7 +472,7 @@ class TestClientRetries(unittest.TestCase):
         self.assertIsNone(errors)
         mock_sleep.assert_called_once_with(3.0)
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_503_exhausting_retries_raises_failure(self, mock_post, mock_sleep) -> None:
         mock_post.side_effect = [Mock(status_code=503, headers={}) for _ in range(3)]
@@ -411,18 +480,18 @@ class TestClientRetries(unittest.TestCase):
             self.client.process_payment(self.payment, idempotency_key="key-123")
         self.assertEqual(mock_post.call_count, 3)
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_500_is_not_retried(self, mock_post, mock_sleep) -> None:
         response = Mock(status_code=500)
-        response.json.side_effect = json.JSONDecodeError("invalid", "", 0)
+        response.json.side_effect = requests.JSONDecodeError("invalid", "", 0)
         mock_post.return_value = response
         with self.assertRaises(PaywayError):
             self.client.process_payment(self.payment, idempotency_key="key-123")
         self.assertEqual(mock_post.call_count, 1)
         mock_sleep.assert_not_called()
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_post_without_idempotency_key_is_not_retried(self, mock_post, mock_sleep) -> None:
         mock_post.side_effect = requests.ConnectionError("connection reset")
@@ -431,7 +500,7 @@ class TestClientRetries(unittest.TestCase):
         self.assertEqual(mock_post.call_count, 1)
         mock_sleep.assert_not_called()
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.post")
     def test_max_retries_zero_default_is_single_attempt(self, mock_post, mock_sleep) -> None:
         client = Client(
@@ -446,7 +515,7 @@ class TestClientRetries(unittest.TestCase):
         self.assertEqual(mock_post.call_count, 1)
         mock_sleep.assert_not_called()
 
-    @patch("payway.client.time.sleep")
+    @patch("payway.base.time.sleep")
     @patch("requests.get")
     def test_get_is_retried_on_connection_error(self, mock_get, mock_sleep) -> None:
         success = Mock(status_code=200)
@@ -456,3 +525,23 @@ class TestClientRetries(unittest.TestCase):
         self.assertIsNone(errors)
         self.assertIsNotNone(transaction.transaction_id)
         self.assertEqual(mock_get.call_count, 2)
+
+    @patch("payway.base.time.sleep")
+    @patch("requests.Session.get")
+    def test_search_is_retried_on_timeout(self, mock_get: Mock, mock_sleep: Mock) -> None:
+        mock_get.side_effect = [requests.Timeout("timed out"), Mock(status_code=200)]
+
+        self.client.search_transactions_by_customer(1)
+
+        self.assertEqual(mock_get.call_count, 2)
+        mock_sleep.assert_called_once_with(0.1)
+
+    @patch("payway.base.time.sleep")
+    @patch("requests.Session.get")
+    def test_list_customers_is_retried_on_timeout(self, mock_get: Mock, mock_sleep: Mock) -> None:
+        mock_get.side_effect = [requests.Timeout("timed out"), Mock(status_code=200)]
+
+        self.client.list_customers()
+
+        self.assertEqual(mock_get.call_count, 2)
+        mock_sleep.assert_called_once_with(0.1)

@@ -14,6 +14,7 @@ TOKEN_URL = PAYWAY_API_URL + "/single-use-tokens"
 TRANSACTION_URL = PAYWAY_API_URL + "/transactions"
 CUSTOMER_URL = PAYWAY_API_URL + "/customers"
 API_KEY_URL = PAYWAY_API_URL + "/api-keys"
+REQUEST_TIMEOUT = 30  # seconds
 TRANSACTION_APPROVED = "0"
 
 SUMMARY_CODES = {

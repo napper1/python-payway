@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import datetime
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import pytest
+import requests
 
 from payway.client import Client
+from payway.exceptions import PaywayError
 from payway.model import BankAccount, PayWayCard, PayWayCustomer, PayWayPayment
 from payway.test_utils import load_json_file
 
@@ -214,6 +218,7 @@ class TestCustomerRequest(unittest.TestCase):
         mock_get.assert_called_once_with(
             "https://api.payway.com.au/rest/v1/customers",
             params={"page": None},
+            timeout=30,
         )
         self.assertEqual(response.__class__, dict)
         self.assertIsNotNone(response)
@@ -227,4 +232,57 @@ class TestCustomerRequest(unittest.TestCase):
         mock_get.assert_called_once_with(
             "https://api.payway.com.au/rest/v1/customers",
             params={"page": 3},
+            timeout=30,
         )
+
+    @patch("requests.Session.send")
+    def test_write_requests_have_a_timeout(self, mock_send: Mock) -> None:
+        mock_send.return_value.status_code = 204
+
+        self.client.delete_customer("1")
+        self.client.schedule_payments("1", "weekly", "1 Jan 2027", 10)
+        self.client.stop_schedule("1")
+        self.client.stop_all_payments("1")
+        self.client.start_all_payments("1")
+        self.client.update_contact_details("1", customerName="Jack Smith")
+
+        self.assertEqual([call.kwargs["timeout"] for call in mock_send.call_args_list], [30] * 6)
+
+    @patch("requests.Session.get")
+    def test_non_json_not_found_raises_payway_error(self, mock_get: Mock) -> None:
+        mock_get.return_value.status_code = 404
+        mock_get.return_value.json.side_effect = requests.JSONDecodeError("invalid", "", 0)
+
+        with pytest.raises(PaywayError, match="404"):
+            self.client.list_customers()
+
+    @patch("requests.Session.put")
+    @patch("requests.Session.get")
+    def test_update_contact_details_keeps_unset_receipt_preference(self, mock_get: Mock, mock_put: Mock) -> None:
+        mock_get.return_value.status_code = 200
+        mock_get.return_value.json.return_value = {"sendEmailReceipts": True}
+        mock_put.return_value.status_code = 200
+
+        self.client.update_contact_details("1", PayWayCustomer(customer_name="Jack Smith"))
+
+        self.assertEqual(mock_put.call_args.kwargs["data"]["sendEmailReceipts"], "true")
+
+    @patch("requests.Session.put")
+    @patch("requests.Session.get")
+    def test_update_contact_details_sends_explicit_receipt_preference(self, mock_get: Mock, mock_put: Mock) -> None:
+        mock_put.return_value.status_code = 200
+
+        self.client.update_contact_details("1", PayWayCustomer(send_email_receipts=False))
+
+        self.assertEqual(mock_put.call_args.kwargs["data"]["sendEmailReceipts"], "false")
+        mock_get.assert_not_called()
+
+    @patch("requests.Session.put")
+    @patch("requests.Session.get")
+    def test_update_contact_details_stops_when_lookup_fails(self, mock_get: Mock, mock_put: Mock) -> None:
+        mock_get.return_value.status_code = 503
+
+        with pytest.raises(PaywayError, match="503"):
+            self.client.update_contact_details("1", PayWayCustomer(customer_name="Jack Smith"))
+
+        mock_put.assert_not_called()

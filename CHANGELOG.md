@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** every unsuccessful response without documented error details now raises
+  `PaywayError`. Previously an unlisted status such as 408 or 504, or a 404/422 with no
+  details, could return an empty model that looked like a success, and a non-JSON error
+  body raised `requests.JSONDecodeError`.
+- Customer and transaction search methods now time out after 30 seconds, and the GETs
+  among them honour `max_retries`.
+- `update_contact_details()` looks up and keeps the customer's current receipt preference
+  when given a `PayWayCustomer` whose `send_email_receipts` is unset, instead of turning
+  receipts off. This sends an extra GET.
+- `PayWayCustomer` instances parsed from a response now populate `raw`.
+- Hide `PayWayCard.card_number`, `PayWayCard.cvn`, `BankAccount.account_number` and
+  `PayWayApiKey.key` from `repr()`.
+
 ## 0.1.0
 
 - No API or runtime changes since 0.0.11.

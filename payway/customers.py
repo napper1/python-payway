@@ -1,24 +1,23 @@
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import Any
 
 import requests
 
-from payway.constants import CUSTOMER_URL
+from payway.base import BaseRequest
+from payway.constants import CUSTOMER_URL, REQUEST_TIMEOUT
 from payway.model import PayWayCustomer
-from payway.utils import json_list
+from payway.utils import json_list, parse_json
 
 
-class CustomerRequest:
-    session = requests.Session()
-    session_no_headers = requests.Session()
-
+class CustomerRequest(BaseRequest):
     @json_list("delete_customer")
     def delete_customer(self, customer_number: int) -> requests.Response:
         """
         Returns a list of transactions
         """
-        return self.session_no_headers.delete(f"{CUSTOMER_URL}/{customer_number}")
+        return self.session_no_headers.delete(f"{CUSTOMER_URL}/{customer_number}", timeout=REQUEST_TIMEOUT)
 
     @json_list("schedule_payments")
     def schedule_payments(
@@ -46,6 +45,7 @@ class CustomerRequest:
         return self.session_no_headers.put(
             f"{CUSTOMER_URL}/{customer_number}/schedule",
             data=data,
+            timeout=REQUEST_TIMEOUT,
         )
 
     @json_list("schedule_payments")
@@ -55,6 +55,7 @@ class CustomerRequest:
         """
         return self.session_no_headers.delete(
             f"{CUSTOMER_URL}/{customer_number}/schedule",
+            timeout=REQUEST_TIMEOUT,
         )
 
     @json_list("stop_all_payments")
@@ -66,6 +67,7 @@ class CustomerRequest:
         return self.session_no_headers.patch(
             f"{CUSTOMER_URL}/{customer_number}/payment-setup",
             data=data,
+            timeout=REQUEST_TIMEOUT,
         )
 
     @json_list("start_all_payments")
@@ -77,6 +79,7 @@ class CustomerRequest:
         return self.session_no_headers.patch(
             f"{CUSTOMER_URL}/{customer_number}/payment-setup",
             data=data,
+            timeout=REQUEST_TIMEOUT,
         )
 
     @json_list("update_contact_details")
@@ -87,14 +90,21 @@ class CustomerRequest:
         param: customer_number: PayWay customer number
         param: customer PayWayCustomer object
         param: options customer details
+        PayWay clears omitted fields. An unset customer.send_email_receipts keeps the current setting.
         """
         data = {}
         if customer:
             data.update(customer.to_dict())
         data.update(options)
+        if customer and customer.send_email_receipts is None and "sendEmailReceipts" not in options:
+            current_contact = self._get(f"{CUSTOMER_URL}/{customer_number}/contact")
+            if current_contact.status_code != HTTPStatus.OK:
+                return current_contact
+            data["sendEmailReceipts"] = "true" if parse_json(current_contact).get("sendEmailReceipts") else "false"
         return self.session.put(
             f"{CUSTOMER_URL}/{customer_number}/contact",
             data=data,
+            timeout=REQUEST_TIMEOUT,
         )
 
     @json_list("list_customers")
@@ -104,4 +114,4 @@ class CustomerRequest:
         Returns paginated list of customerNumber, customerName
         :param page: page number, taken from the `next`/`prev` links of a previous response
         """
-        return self.session_no_headers.get(CUSTOMER_URL, params={"page": page})
+        return self._get(CUSTOMER_URL, {"page": page})

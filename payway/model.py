@@ -61,13 +61,13 @@ class BankAccount(PayWayModel):
 
     account_name: str
     bsb: str
-    account_number: str
+    account_number: str = field(repr=False)
 
 
 @dataclass
 class PayWayCard(PayWayModel):
-    card_number: str | None = None
-    cvn: str | None = None
+    card_number: str | None = field(default=None, repr=False)
+    cvn: str | None = field(default=None, repr=False)
     card_holder_name: str | None = field(default=None, metadata={"alias": "cardholderName"})
     expiry_date_month: str | None = None
     expiry_date_year: str | None = None  # Should be YY
@@ -148,7 +148,7 @@ class PayWayCustomer(PayWayModel):
         if data.get("paymentSetup") is not None:
             payment_setup = PaymentSetup.from_dict(data.get("paymentSetup", {}))
         custom_fields = data.get("customFields", {})
-        return PayWayCustomer(
+        customer = PayWayCustomer(
             customer_name=contact.get("customerName"),
             email_address=contact.get("emailAddress"),
             send_email_receipts=contact.get("sendEmailReceipts"),
@@ -166,6 +166,8 @@ class PayWayCustomer(PayWayModel):
             custom_field_3=custom_fields.get("customField3"),
             custom_field_4=custom_fields.get("customField4"),
         )
+        customer.raw = data
+        return customer
 
 
 @dataclass
@@ -180,7 +182,7 @@ class PaymentError:
         Returns a list of errors from PayWay
         :param: payway_response: dict PayWay response dictionary
         """
-        errors = payway_response.get("data", [])
+        errors = payway_response.get("data") or []
         return [
             PaymentError(
                 field_name=error.get("fieldName"),
@@ -305,4 +307,4 @@ class PayWayApiKey(PayWayModel):
     """
 
     key_name: str | None = None
-    key: str | None = None
+    key: str | None = field(default=None, repr=False)
